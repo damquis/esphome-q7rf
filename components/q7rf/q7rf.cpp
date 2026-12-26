@@ -36,19 +36,25 @@ static const uint8_t CREG_MDMCFG3 = 0x11;
 static const uint8_t CREG_MDMCFG2 = 0x12;
 static const uint8_t CREG_MDMCFG1 = 0x13;
 static const uint8_t CREG_MDMCFG0 = 0x14;
+static const uint8_t CREG_MCSM1 = 0x17;
 static const uint8_t CREG_MCSM0 = 0x18;
 static const uint8_t CREG_FOCCFG = 0x19;
 static const uint8_t CREG_FREND0 = 0x22;
 
 static const uint8_t SREG_MARCSTATE = 0xf5;
+static const uint8_t SREG_TXBYTES = 0xfa;
 
 static const uint8_t CREG_PATABLE_BURST_WRITE = 0x7e;
 static const uint8_t CREG_PATABLE_BURST_READ = 0xfe;
 static const uint8_t CFIFO_TX_BURST = 0x7f;
 
+static const uint8_t MARCSTATE_MASK = 0x1f;
+static const uint8_t MARCSTATE_IDLE = 0x01;
 static const uint8_t MARCSTATE_TX = 0x13;
 static const uint8_t MARCSTATE_TX_END = 0x14;
-static const uint8_t MARCSTATE_RXTX_SWITCH = 0x15;
+static const uint8_t MARCSTATE_TXFIFO_UNDERFLOW = 0x16;
+// A 45-byte burst takes about 80 ms at 4.5 kBaud. Allow time for calibration too.
+static const uint32_t TX_TIMEOUT_MS = 150;
 
 static const uint8_t MSG_SEND_ERRORS_RESET_LIMIT = 3;
 
@@ -68,6 +74,7 @@ static const uint8_t Q7RF_REG_CONFIG[] = {
     CREG_MDMCFG2,  0x30,  // DC filter on, ASK/OOK modulation, no manchester coding, no preamble/sync
     CREG_MDMCFG1,  0x00,  // no FEC, channel spacing exponent = 0 (last two bit)
     CREG_MDMCFG0,  0xf8,  // channel spacing mantissa = 248 -> 6.000.000 / 2^18 * (256 + 248) * 2^0 ~= 50kHz
+    CREG_MCSM1,    0x30,  // TXOFF_MODE = IDLE: return to IDLE after the full packet
     CREG_MCSM0,    0x10,  // autocalibrate synthesizer when switching from IDLE to RX/TX state
     CREG_FOCCFG,   0x00,  // ASK/OOK has no frequency offset compensation
     CREG_FREND0,   0x11   // ASK/OOK PATABLE (power level) settings = up to index 1
@@ -251,35 +258,51 @@ void Q7RFSwitch::write_cc_config_register(uint8_t reg, uint8_t value) {
 }
 
 bool Q7RFSwitch::send_cc_data(const uint8_t *data, size_t length) {
-  uint8_t buffer[length];
-  for (int i = 0; i < length; i++) {
-    buffer[i] = *data;
-    data++;
-  }
-
   this->send_cc_cmd(CMD_SIDLE);
   this->send_cc_cmd(CMD_SFRX);
   this->send_cc_cmd(CMD_SFTX);
 
   this->enable();
   this->write_byte(CFIFO_TX_BURST);
-  this->write_array(buffer, length);
+  this->write_array(data, length);
   this->disable();
 
   this->send_cc_cmd(CMD_STX);
 
-  uint8_t state;
-  this->read_cc_register(SREG_MARCSTATE, &state);
-  state &= 0x1f;
-  if (state != MARCSTATE_TX && state != MARCSTATE_TX_END && state != MARCSTATE_RXTX_SWITCH) {
-    ESP_LOGE(TAG, "CC1101 in invalid TX state, returning to idle: zone=%u device=0x%04x state=0x%02x",
-             static_cast<unsigned>(this->q7rf_zone_code_), static_cast<unsigned>(this->q7rf_device_id_),
-             static_cast<unsigned>(state));
-    this->send_cc_cmd(CMD_SIDLE);
-    return false;
-  }
+  // ESPHome runs these callbacks serially. Wait here so another zone sharing
+  // the radio cannot issue SIDLE and truncate this packet.
+  const auto started_at = millis();
+  bool saw_tx = false;
+  bool underflow = false;
+  uint8_t state = 0;
+  do {
+    uint8_t first_state;
+    this->read_cc_register(SREG_MARCSTATE, &first_state);
+    this->read_cc_register(SREG_MARCSTATE, &state);
+    state &= MARCSTATE_MASK;
+    // Status reads can be corrupted while the CC1101 updates the register.
+    if (state == (first_state & MARCSTATE_MASK)) {
+      if (state == MARCSTATE_TX || state == MARCSTATE_TX_END) {
+        saw_tx = true;
+      } else if (state == MARCSTATE_IDLE && saw_tx) {
+        uint8_t tx_bytes;
+        this->read_cc_register(SREG_TXBYTES, &tx_bytes);
+        if (tx_bytes == 0) {
+          return true;
+        }
+      } else if (state == MARCSTATE_TXFIFO_UNDERFLOW) {
+        underflow = true;
+        break;
+      }
+    }
+    delay(1);
+  } while (millis() - started_at < TX_TIMEOUT_MS);
 
-  return true;
+  ESP_LOGE(TAG, "CC1101 TX %s, returning to idle: zone=%u device=0x%04x state=0x%02x",
+           underflow ? "FIFO underflow" : "timeout", static_cast<unsigned>(this->q7rf_zone_code_),
+           static_cast<unsigned>(this->q7rf_device_id_), static_cast<unsigned>(state));
+  this->send_cc_cmd(CMD_SIDLE);
+  return false;
 }
 
 bool Q7RFSwitch::send_msg(uint8_t msg, const char *reason) {
@@ -306,7 +329,7 @@ bool Q7RFSwitch::send_msg(uint8_t msg, const char *reason) {
   if (text_msg) {
     ESP_LOGD(TAG, "zone=%u device=0x%04x command=%s reason=%s cc1101_tx=%s",
              static_cast<unsigned>(this->q7rf_zone_code_), static_cast<unsigned>(this->q7rf_device_id_), text_msg,
-             reason, result ? "started" : "failed");
+             reason, result ? "complete" : "failed");
   }
 
   if (result) {

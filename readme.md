@@ -106,9 +106,9 @@ In Home Assistant under _Configuration_ → _Entities_ you should see a new swit
 
     [D][switch:x]: 'Q7RF switch' Turning ON.
     [D][switch:x]: 'Q7RF switch': Sending state ON
-    [D][q7rf.switch:x]: zone=8 device=0x6ed5 command=HEAT ON reason=queued cc1101_tx=started
+    [D][q7rf.switch:x]: zone=8 device=0x6ed5 command=HEAT ON reason=queued cc1101_tx=complete
 
-`reason` distinguishes queued commands from periodic resends (`resend`) and watchdog shutoffs (`watchdog`). `cc1101_tx=started` only means the CC1101 entered a transmit state; the receiver does not acknowledge the command. If the check fails, the log reports `cc1101_tx=failed`.
+`reason` distinguishes queued commands from periodic resends (`resend`) and watchdog shutoffs (`watchdog`). The component waits for the CC1101 to finish each packet before another zone can send on the shared radio. `cc1101_tx=complete` means the radio returned to idle with an empty TX FIFO; the receiver does not acknowledge the command. On a timeout or TX FIFO underflow, the log reports `cc1101_tx=failed`.
 
 ## Pairing with the receiver
 
@@ -117,7 +117,7 @@ In order to make the receiver recognize the transmitter, we need to execute the 
 Go to Home Assistant's _Developer tools_ → _Services_ and select the service `esphome.<NODE_NAME>_q7rf_pair`. Press and hold the M/A button on the receiver until it starts flashing green. Now press _Call service_ in the _Services_ page. ESPHome log will show a similar output:
 
     [I][q7rf.switch:x]: Enqueued pairing.
-    [D][q7rf.switch:x]: zone=8 device=0x6ed5 command=PAIR reason=queued cc1101_tx=started
+    [D][q7rf.switch:x]: zone=8 device=0x6ed5 command=PAIR reason=queued cc1101_tx=complete
 
 The receiver should stop flashing, and the pairing is now complete. Test if the associated Home Assistant switch controls the furnace correctly by manually toggling it.
 

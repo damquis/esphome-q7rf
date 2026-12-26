@@ -17,7 +17,7 @@ class Q7RFSwitch : public switch_::Switch,
                    public api::CustomAPIDevice,
                    public PollingComponent,
                    public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW, spi::CLOCK_PHASE_LEADING,
-                                         spi::DATA_RATE_1KHZ> {
+                                         spi::DATA_RATE_200KHZ> {
  protected:
   uint16_t q7rf_device_id_ = 0;
   uint32_t q7rf_zone_code_ = 8;
