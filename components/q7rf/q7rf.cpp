@@ -88,7 +88,7 @@ unsigned long elapsed(unsigned long since, unsigned long now) {
 uint8_t state_to_msg(bool state) { return state ? MSG_HEAT_ON : MSG_HEAT_OFF; }
 
 void encode_bits(uint16_t byte, uint8_t pad_to_length, char **dest) {
-  char binary[9];
+  char binary[17];  // Up to 16 binary digits plus the null terminator.
   itoa(byte, binary, 2);
   int binary_len = strlen(binary);
 
@@ -151,7 +151,7 @@ void compile_msg(uint16_t device_id, uint8_t zone_code, uint8_t cmd, uint8_t *ms
   cursor = debug;
   cursor_msg = msg;
   for (int b = 0; b < 45; b++) {
-    sprintf(cursor, "%x", *cursor_msg);
+    sprintf(cursor, "%02x", static_cast<unsigned>(*cursor_msg));
     cursor += 2;
     cursor_msg++;
   }
@@ -272,7 +272,9 @@ bool Q7RFSwitch::send_cc_data(const uint8_t *data, size_t length) {
   this->read_cc_register(SREG_MARCSTATE, &state);
   state &= 0x1f;
   if (state != MARCSTATE_TX && state != MARCSTATE_TX_END && state != MARCSTATE_RXTX_SWITCH) {
-    ESP_LOGE(TAG, "CC1101 in invalid state after sending, returning to idle. State: 0x%02x", state);
+    ESP_LOGE(TAG, "CC1101 in invalid TX state, returning to idle: zone=%u device=0x%04x state=0x%02x",
+             static_cast<unsigned>(this->q7rf_zone_code_), static_cast<unsigned>(this->q7rf_device_id_),
+             static_cast<unsigned>(state));
     this->send_cc_cmd(CMD_SIDLE);
     return false;
   }
@@ -280,7 +282,7 @@ bool Q7RFSwitch::send_cc_data(const uint8_t *data, size_t length) {
   return true;
 }
 
-bool Q7RFSwitch::send_msg(uint8_t msg) {
+bool Q7RFSwitch::send_msg(uint8_t msg, const char *reason) {
   if (msg == MSG_NONE)
     return false;
 
@@ -302,7 +304,9 @@ bool Q7RFSwitch::send_msg(uint8_t msg) {
   }
 
   if (text_msg) {
-    ESP_LOGD(TAG, "Sent message: %s", text_msg);
+    ESP_LOGD(TAG, "zone=%u device=0x%04x command=%s reason=%s cc1101_tx=%s",
+             static_cast<unsigned>(this->q7rf_zone_code_), static_cast<unsigned>(this->q7rf_device_id_), text_msg,
+             reason, result ? "started" : "failed");
   }
 
   if (result) {
@@ -310,7 +314,8 @@ bool Q7RFSwitch::send_msg(uint8_t msg) {
   } else {
     this->msg_errors_++;
     if (this->msg_errors_ >= MSG_SEND_ERRORS_RESET_LIMIT) {
-      ESP_LOGE(TAG, "Multiple message send errors occured, forcing CC1101 reset.");
+      ESP_LOGE(TAG, "Multiple TX errors, resetting CC1101: zone=%u device=0x%04x",
+               static_cast<unsigned>(this->q7rf_zone_code_), static_cast<unsigned>(this->q7rf_device_id_));
       this->reset_cc();
       this->msg_errors_ = 0;
     }
@@ -386,26 +391,21 @@ void Q7RFSwitch::dump_config() {
 void Q7RFSwitch::update() {
   if (this->initialized_) {
     if (this->pending_msg_ != MSG_NONE) {
-      ESP_LOGD(TAG, "Handling prioritized message.");
-      // Send prioritized message
-      this->send_msg(this->pending_msg_);
+      this->send_msg(this->pending_msg_, "queued");
       this->pending_msg_ = MSG_NONE;
     } else {
       unsigned long now = millis();
 
       if (this->state_ && this->q7rf_turn_on_watchdog_interval_ > 0 &&
           elapsed(this->last_turn_on_time_, now) > this->q7rf_turn_on_watchdog_interval_) {
-        ESP_LOGD(TAG, "Turn on watch dog triggered, turning off furnace.");
         this->set_state(false);
-        this->send_msg(MSG_HEAT_OFF);
+        this->send_msg(MSG_HEAT_OFF, "watchdog");
         return;
       }
 
       // Check if we have to resend current state by now
       if (elapsed(this->last_msg_time_, now) > this->q7rf_resend_interval_) {
-        ESP_LOGD(TAG, "Resending last state.");
-        uint8_t msg = state_to_msg(this->state_);
-        this->send_msg(msg);
+        this->send_msg(state_to_msg(this->state_), "resend");
       }
     }
   }

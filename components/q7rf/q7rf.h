@@ -43,7 +43,7 @@ class Q7RFSwitch : public switch_::Switch,
   void write_cc_config_register(uint8_t reg, uint8_t value);
   bool send_cc_data(const uint8_t *data, size_t length);
 
-  bool send_msg(uint8_t msg);
+  bool send_msg(uint8_t msg, const char *reason);
   void set_state(bool state);
 
  public:
