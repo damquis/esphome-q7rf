@@ -63,9 +63,9 @@ static const uint8_t MSG_SEND_ERRORS_RESET_LIMIT = 3;
    001 = 1, 011 = 0, 111000111 = preamble */
 static const uint8_t Q7RF_REG_CONFIG[] = {
     CREG_FIFOTHR,  0x00,  // TX FIFO length = 61, others default
-    CREG_PKTLEN,   0x3d,  // 61 byte packets
+    CREG_PKTLEN,   Q7RF_PACKET_BYTES,
     CREG_PKTCTRL1, 0x00,  // Disable RSSI/LQ payload sending, no address check
-    CREG_PKTCTRL0, 0x01,  // variable packet length, no CRC calculation
+    CREG_PKTCTRL0, 0x00,  // Fixed length, no CRC; the first FIFO byte is Q7RF preamble (0xe3), not a length
     CREG_FREQ2,    0x21,  // FREQ2, FREQ=0x216544 => 2.188.612 * (26 MHz OSC / 2^16) ~= 868.285 MHz
     CREG_FREQ1,    0x65,  // ^FREQ1
     CREG_FREQ0,    0x44,  // ^FREQ0
@@ -113,7 +113,7 @@ void encode_bits(uint16_t byte, uint8_t pad_to_length, char **dest) {
 }
 
 void compile_msg(uint16_t device_id, uint8_t zone_code, uint8_t cmd, uint8_t *msg) {
-  char binary_msg[360];
+  char binary_msg[Q7RF_PACKET_BYTES * 8];
   char *cursor = binary_msg;
 
   // Preamble
@@ -145,7 +145,7 @@ void compile_msg(uint16_t device_id, uint8_t zone_code, uint8_t cmd, uint8_t *ms
   uint8_t *cursor_msg = msg;
   char binary_byte[9];
   binary_byte[8] = '\0';
-  for (int b = 0; b < 45; b++) {
+  for (size_t b = 0; b < Q7RF_PACKET_BYTES; b++) {
     strncpy(binary_byte, cursor, 8);
     cursor += 8;
     *cursor_msg = strtoul(binary_byte, 0, 2);
@@ -154,10 +154,10 @@ void compile_msg(uint16_t device_id, uint8_t zone_code, uint8_t cmd, uint8_t *ms
 
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   // Assemble debug print
-  char debug[91];
+  char debug[Q7RF_PACKET_BYTES * 2 + 1];
   cursor = debug;
   cursor_msg = msg;
-  for (int b = 0; b < 45; b++) {
+  for (size_t b = 0; b < Q7RF_PACKET_BYTES; b++) {
     sprintf(cursor, "%02x", static_cast<unsigned>(*cursor_msg));
     cursor += 2;
     cursor_msg++;

@@ -12,6 +12,7 @@ static const uint8_t MSG_NONE = 0;
 static const uint8_t MSG_HEAT_ON = 1;
 static const uint8_t MSG_HEAT_OFF = 2;
 static const uint8_t MSG_PAIR = 3;
+static constexpr uint8_t Q7RF_PACKET_BYTES = 45;
 
 class Q7RFSwitch : public switch_::Switch,
                    public api::CustomAPIDevice,
@@ -25,9 +26,9 @@ class Q7RFSwitch : public switch_::Switch,
   uint32_t q7rf_turn_on_watchdog_interval_ = 0;
 
   bool initialized_ = false;
-  uint8_t msg_pair_[45];
-  uint8_t msg_heat_on_[45];
-  uint8_t msg_heat_off_[45];
+  uint8_t msg_pair_[Q7RF_PACKET_BYTES];
+  uint8_t msg_heat_on_[Q7RF_PACKET_BYTES];
+  uint8_t msg_heat_off_[Q7RF_PACKET_BYTES];
   bool state_ = false;
   uint8_t pending_msg_ = MSG_NONE;
   unsigned long last_msg_time_ = 0;
